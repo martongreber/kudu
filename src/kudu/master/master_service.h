@@ -44,10 +44,16 @@ class ChangeTServerStateRequestPB;
 class ChangeTServerStateResponsePB;
 class ConnectToMasterRequestPB;
 class ConnectToMasterResponsePB;
+class CreateCDCStreamRequestPB;
+class CreateCDCStreamResponsePB;
 class CreateTableRequestPB;
 class CreateTableResponsePB;
+class DeleteCDCStreamRequestPB;
+class DeleteCDCStreamResponsePB;
 class DeleteTableRequestPB;
 class DeleteTableResponsePB;
+class GetCDCStreamInfoRequestPB;
+class GetCDCStreamInfoResponsePB;
 class GetMasterRegistrationRequestPB;
 class GetMasterRegistrationResponsePB;
 class GetTableLocationsRequestPB;
@@ -62,6 +68,8 @@ class IsAlterTableDoneRequestPB;
 class IsAlterTableDoneResponsePB;
 class IsCreateTableDoneRequestPB;
 class IsCreateTableDoneResponsePB;
+class ListCDCStreamsRequestPB;
+class ListCDCStreamsResponsePB;
 class ListInFlightTablesRequestPB;
 class ListInFlightTablesResponsePB;
 class ListMastersRequestPB;
@@ -79,12 +87,16 @@ class RefreshAuthzCacheRequestPB;
 class RefreshAuthzCacheResponsePB;
 class RemoveMasterRequestPB;
 class RemoveMasterResponsePB;
-class UnregisterTServerRequestPB;
-class UnregisterTServerResponsePB;
 class ReplaceTabletRequestPB;
 class ReplaceTabletResponsePB;
 class TSHeartbeatRequestPB;
 class TSHeartbeatResponsePB;
+class UnregisterTServerRequestPB;
+class UnregisterTServerResponsePB;
+class UpdateCDCCheckpointRequestPB;
+class UpdateCDCCheckpointResponsePB;
+class UpdateCDCCheckpointsRequestPB;
+class UpdateCDCCheckpointsResponsePB;
 
 // Implementation of the master service. See master.proto for docs
 // on each RPC.
@@ -205,6 +217,31 @@ class MasterServiceImpl : public MasterServiceIf {
                          rpc::RpcContext* rpc) override;
 
   bool SupportsFeature(uint32_t feature) const override;
+
+  // CDC (Change Data Capture) RPCs
+  void CreateCDCStream(const CreateCDCStreamRequestPB* req,
+                       CreateCDCStreamResponsePB* resp,
+                       rpc::RpcContext* rpc) override;
+
+  void DeleteCDCStream(const DeleteCDCStreamRequestPB* req,
+                       DeleteCDCStreamResponsePB* resp,
+                       rpc::RpcContext* rpc) override;
+
+  void ListCDCStreams(const ListCDCStreamsRequestPB* req,
+                     ListCDCStreamsResponsePB* resp,
+                     rpc::RpcContext* rpc) override;
+
+  void GetCDCStreamInfo(const GetCDCStreamInfoRequestPB* req,
+                        GetCDCStreamInfoResponsePB* resp,
+                        rpc::RpcContext* rpc) override;
+
+  void UpdateCDCCheckpoint(const UpdateCDCCheckpointRequestPB* req,
+                           UpdateCDCCheckpointResponsePB* resp,
+                           rpc::RpcContext* rpc) override;
+
+  void UpdateCDCCheckpoints(const UpdateCDCCheckpointsRequestPB* req,
+                            UpdateCDCCheckpointsResponsePB* resp,
+                            rpc::RpcContext* rpc) override;
 
  private:
   Master* server_;

@@ -41,6 +41,7 @@ namespace tools {
 unique_ptr<Mode> BuildRootMode(const string& name) {
   return ModeBuilder(name)
       .Description("Kudu Command Line Tools") // root mode description isn't printed
+      .AddMode(BuildCdcMode())
       .AddMode(BuildClusterMode())
       .AddMode(BuildDiagnoseMode())
       .AddMode(BuildFsMode())

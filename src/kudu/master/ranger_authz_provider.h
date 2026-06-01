@@ -20,7 +20,6 @@
 #include <string>
 #include <unordered_map>
 
-#include "kudu/gutil/port.h"
 #include "kudu/gutil/ref_counted.h"
 #include "kudu/master/authz_provider.h"
 #include "kudu/ranger/ranger_client.h"
@@ -84,6 +83,10 @@ class RangerAuthzProvider : public AuthzProvider {
   Status AuthorizeChangeOwner(const std::string& table_name,
                               const std::string& user,
                               bool is_owner) override;
+
+  Status AuthorizeDeleteCDCStream(const std::string& table_name,
+                                  const std::string& user,
+                                  bool is_owner) override;
 
   Status RefreshPolicies() override;
 

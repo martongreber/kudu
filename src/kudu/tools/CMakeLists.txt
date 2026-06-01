@@ -121,6 +121,7 @@ target_link_libraries(kudu_tools_rebalance
 # recompiling every source into each test.
 set(KUDU_CLI_ACTION_SRCS
   master_rebuilder.cc
+  tool_action_cdc.cc
   tool_action_cluster.cc
   tool_action_diagnose.cc
   tool_action_fs.cc
@@ -145,6 +146,7 @@ if (KUDU_CLI_TEST_TOOL_ENABLED)
 endif()
 
 set(KUDU_CLI_ACTION_LINK_LIBS
+  cdc_client
   clock
   consensus
   gutil

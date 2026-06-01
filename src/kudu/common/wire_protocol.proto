@@ -116,6 +116,12 @@ message ServerRegistrationPB {
   // An '@' prefix indicates the abstract namespace. May be missing
   // if this feature is not enabled.
   optional string unix_domain_socket_path = 6;
+
+  // Features the server supports that the masters check before they use them
+  // across the cluster: tserver.TabletServerFeatures values for a tablet
+  // server, such as CDC. A server that predates this field supports none of
+  // them as far as the masters know.
+  repeated uint32 supported_features = 9;
 }
 
 message ServerEntryPB {

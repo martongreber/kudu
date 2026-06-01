@@ -56,6 +56,7 @@
 #include "kudu/server/webserver.h"
 #include "kudu/tserver/tablet_server.h"
 #include "kudu/tserver/ts_tablet_manager.h"
+#include "kudu/tserver/tserver.pb.h"
 #include "kudu/util/condition_variable.h"
 #include "kudu/util/flag_tags.h"
 #include "kudu/util/locks.h"
@@ -118,6 +119,7 @@ DEFINE_int32(tserver_send_tombstoned_tablets_report_inteval_secs, -1,
 TAG_FLAG(tserver_send_tombstoned_tablets_report_inteval_secs, runtime);
 
 DECLARE_bool(raft_prepare_replacement_before_eviction);
+DECLARE_bool(tserver_support_cdc);
 
 using kudu::consensus::ReplicaManagementInfoPB;
 using kudu::master::MasterFeatures_Name;
@@ -402,6 +404,11 @@ Status Heartbeater::Thread::SetupRegistration(ServerRegistrationPB* reg) {
   }
   reg->set_software_version(VersionInfo::GetVersionInfo());
   reg->set_start_time(server_->start_walltime());
+  // The masters create a CDC stream only once every tablet server supports
+  // CDC.
+  if (PREDICT_TRUE(FLAGS_tserver_support_cdc)) {
+    reg->add_supported_features(TabletServerFeatures::CDC);
+  }
 
   return Status::OK();
 }

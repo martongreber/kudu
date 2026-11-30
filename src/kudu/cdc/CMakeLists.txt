@@ -40,10 +40,11 @@ ADD_EXPORTABLE_LIBRARY(cdc_proto
 
 #########################################
 # cdc
-# Implementation: row decoder utilities.
+# Implementation: CDCServiceImpl + row decoder utilities.
 #########################################
 
 set(CDC_SRCS
+  cdc_service.cc
   cdc_util.cc
 )
 
@@ -73,6 +74,8 @@ if (NOT NO_TESTS)
   SET_KUDU_TEST_LINK_LIBS(
     cdc
     cdc_proto
-    kudu_test_util)
+    kudu_test_util
+    tserver_test_util)
   ADD_KUDU_TEST(cdc_util-test)
+  ADD_KUDU_TEST(cdc_service-test)
 endif()

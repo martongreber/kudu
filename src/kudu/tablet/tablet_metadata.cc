@@ -327,6 +327,15 @@ TabletMetadata::TabletMetadata(FsManager* fs_manager, string tablet_id,
       log_prefix_(Substitute("T $0 P $1: ", tablet_id_, fs_manager_->uuid())),
       next_rowset_idx_(0),
       last_durable_mrs_id_(kNoDurableMemStore),
+      cdc_min_retained_op_index_(-1),
+      cdc_history_safe_time_micros_(0),
+      cdc_history_gc_water_mark_(0),
+      cdc_history_gc_water_mark_known_(true),
+      cdc_barrier_seq_(0),
+      cdc_barrier_refresh_micros_(0),
+      cdc_barrier_refresh_flushed_micros_(0),
+      cdc_barrier_seq_time_(MonoTime::Now()),
+      cdc_barrier_refresh_monotime_(cdc_barrier_seq_time_),
       schema_(std::make_shared<Schema>(schema)),
       schema_version_(0),
       schema_op_index_(0),
@@ -361,6 +370,15 @@ TabletMetadata::TabletMetadata(FsManager* fs_manager, string tablet_id)
       batch_sizing_(TableExtraConfigPB::UNKNOWN_BATCH_SIZING),
       override_cell_limit_bytes_(0),
       batch_num_rows_upper_limit_(0),
+      cdc_min_retained_op_index_(-1),
+      cdc_history_safe_time_micros_(0),
+      cdc_history_gc_water_mark_(0),
+      cdc_history_gc_water_mark_known_(false),
+      cdc_barrier_seq_(0),
+      cdc_barrier_refresh_micros_(0),
+      cdc_barrier_refresh_flushed_micros_(0),
+      cdc_barrier_seq_time_(MonoTime::Now()),
+      cdc_barrier_refresh_monotime_(cdc_barrier_seq_time_),
       schema_op_index_(0),
       num_flush_pins_(0),
       needs_flush_(false),
@@ -408,6 +426,25 @@ Status TabletMetadata::LoadFromSuperBlock(const TabletSuperBlockPB& superblock) 
     }
 
     last_durable_mrs_id_ = superblock.last_durable_mrs_id();
+
+    // CDC retention barrier. Absence reads back as the "no barrier" sentinels so
+    // that a released barrier (which omits the fields) is restored as released.
+    cdc_min_retained_op_index_ =
+        superblock.has_cdc_min_retained_op_index() ?
+            superblock.cdc_min_retained_op_index() : -1;
+    cdc_history_safe_time_micros_ =
+        superblock.has_cdc_history_safe_time_micros() ?
+            superblock.cdc_history_safe_time_micros() : 0;
+    // A missing water mark is unknown, not 0: the superblock was written by a
+    // binary that did not track it. See has_cdc_history_gc_water_mark().
+    cdc_history_gc_water_mark_known_ = superblock.has_cdc_history_gc_water_mark();
+    cdc_history_gc_water_mark_ =
+        cdc_history_gc_water_mark_known_ ? superblock.cdc_history_gc_water_mark() : 0;
+    cdc_barrier_seq_ = superblock.cdc_barrier_seq();
+    cdc_barrier_refresh_micros_ = superblock.cdc_barrier_refresh_time_micros();
+    cdc_barrier_refresh_flushed_micros_ = cdc_barrier_refresh_micros_;
+    cdc_barrier_seq_time_ = MonoTime::Now();
+    cdc_barrier_refresh_monotime_ = cdc_barrier_seq_time_;
 
     table_name_ = superblock.table_name();
 
@@ -806,6 +843,26 @@ Status TabletMetadata::ToSuperBlockUnlocked(TabletSuperBlockPB* super_block,
   pb.set_tablet_id(tablet_id_);
   partition_.ToPB(pb.mutable_partition());
   pb.set_last_durable_mrs_id(last_durable_mrs_id_);
+  // CDC retention barrier. Omit the fields when released so the superblock stays
+  // clean for non-CDC tablets and a release is durable (absence == no barrier).
+  if (cdc_min_retained_op_index_ >= 0) {
+    pb.set_cdc_min_retained_op_index(cdc_min_retained_op_index_);
+  }
+  if (cdc_history_safe_time_micros_ > 0) {
+    pb.set_cdc_history_safe_time_micros(cdc_history_safe_time_micros_);
+  }
+  // The water mark is written whenever it is known, also when it is 0, so a
+  // later load can tell "no history GC" from "not tracked". An unknown mark is
+  // omitted, so it stays unknown across a flush until the tablet seeds it.
+  if (cdc_history_gc_water_mark_known_) {
+    pb.set_cdc_history_gc_water_mark(cdc_history_gc_water_mark_);
+  }
+  if (cdc_barrier_seq_ > 0) {
+    pb.set_cdc_barrier_seq(cdc_barrier_seq_);
+  }
+  if (cdc_min_retained_op_index_ >= 0 && cdc_barrier_refresh_micros_ > 0) {
+    pb.set_cdc_barrier_refresh_time_micros(cdc_barrier_refresh_micros_);
+  }
   pb.set_schema_version(schema_version_);
   if (schema_op_index_ > 0) {
     pb.set_schema_op_index(schema_op_index_);
@@ -1205,6 +1262,108 @@ void TabletMetadata::MaybeLowerBatchSizeUpperLimit(int64_t candidate) {
 optional<string> TabletMetadata::dimension_label() const {
   std::lock_guard l(data_lock_);
   return dimension_label_;
+}
+
+int64_t TabletMetadata::cdc_min_retained_op_index() const {
+  std::lock_guard l(data_lock_);
+  return cdc_min_retained_op_index_;
+}
+
+uint64_t TabletMetadata::cdc_history_safe_time_micros() const {
+  std::lock_guard l(data_lock_);
+  return cdc_history_safe_time_micros_;
+}
+
+int64_t TabletMetadata::cdc_barrier_seq() const {
+  std::lock_guard l(data_lock_);
+  return cdc_barrier_seq_;
+}
+
+MonoTime TabletMetadata::cdc_barrier_seq_time() const {
+  std::lock_guard l(data_lock_);
+  return cdc_barrier_seq_time_;
+}
+
+int64_t TabletMetadata::cdc_barrier_refresh_micros() const {
+  std::lock_guard l(data_lock_);
+  return cdc_barrier_refresh_micros_;
+}
+
+MonoTime TabletMetadata::cdc_barrier_refresh_monotime() const {
+  std::lock_guard l(data_lock_);
+  return cdc_barrier_refresh_monotime_;
+}
+
+bool TabletMetadata::ApplyCDCRetentionBarrierUpdate(int64_t op_index,
+                                                    uint64_t history_safe_time_micros,
+                                                    int64_t barrier_seq,
+                                                    int64_t now_micros,
+                                                    int64_t refresh_flush_interval_micros) {
+  const int64_t new_op_index = op_index < 0 ? -1 : op_index;
+  std::lock_guard l(data_lock_);
+  bool needs_flush = cdc_min_retained_op_index_ != new_op_index ||
+                     cdc_history_safe_time_micros_ != history_safe_time_micros;
+  cdc_min_retained_op_index_ = new_op_index;
+  cdc_history_safe_time_micros_ = history_safe_time_micros;
+  if (barrier_seq > 0) {
+    // Persist right away a sequence that a restart must not lose although the
+    // barrier is unchanged: one that went backwards (see the reorder window in
+    // CDCServiceImpl::SetRetentionBarrier()), and that of a release, since a
+    // released barrier is not refreshed.
+    if (barrier_seq < cdc_barrier_seq_ ||
+        (new_op_index < 0 && barrier_seq != cdc_barrier_seq_)) {
+      needs_flush = true;
+    }
+    cdc_barrier_seq_ = barrier_seq;
+    cdc_barrier_seq_time_ = MonoTime::Now();
+  }
+  if (new_op_index < 0) {
+    cdc_barrier_refresh_micros_ = 0;
+  } else {
+    cdc_barrier_refresh_micros_ = now_micros;
+    cdc_barrier_refresh_monotime_ = MonoTime::Now();
+    if (now_micros - cdc_barrier_refresh_flushed_micros_ >= refresh_flush_interval_micros) {
+      needs_flush = true;
+    }
+  }
+  if (needs_flush) {
+    cdc_barrier_refresh_flushed_micros_ = cdc_barrier_refresh_micros_;
+  }
+  return needs_flush;
+}
+
+bool TabletMetadata::ClearCDCHistorySafeTime() {
+  std::lock_guard l(data_lock_);
+  if (cdc_history_safe_time_micros_ == 0) {
+    return false;
+  }
+  cdc_history_safe_time_micros_ = 0;
+  return true;
+}
+
+uint64_t TabletMetadata::cdc_history_gc_water_mark() const {
+  std::lock_guard l(data_lock_);
+  return cdc_history_gc_water_mark_;
+}
+
+bool TabletMetadata::has_cdc_history_gc_water_mark() const {
+  std::lock_guard l(data_lock_);
+  return cdc_history_gc_water_mark_known_;
+}
+
+bool TabletMetadata::SeedCDCHistoryGcWaterMark(uint64_t water_mark) {
+  std::lock_guard l(data_lock_);
+  if (cdc_history_gc_water_mark_known_) {
+    return false;
+  }
+  cdc_history_gc_water_mark_ = std::max(cdc_history_gc_water_mark_, water_mark);
+  cdc_history_gc_water_mark_known_ = true;
+  return true;
+}
+
+void TabletMetadata::AdvanceCDCHistoryGcWaterMark(uint64_t water_mark) {
+  std::lock_guard l(data_lock_);
+  cdc_history_gc_water_mark_ = std::max(cdc_history_gc_water_mark_, water_mark);
 }
 
 const optional<TableTypePB>& TabletMetadata::table_type() const {

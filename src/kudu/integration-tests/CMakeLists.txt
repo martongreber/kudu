@@ -54,8 +54,15 @@ add_dependencies(itest_util
   kudu-master
   kudu-tserver)
 
+# The reference sink of the CDC end-to-end tests.
+add_library(cdc_mirror cdc_mirror.cc)
+target_link_libraries(cdc_mirror
+  cdc_client
+  kudu_client
+  kudu_common)
+
 # Tests
-SET_KUDU_TEST_LINK_LIBS(itest_util gumbo-parser gumbo-query)
+SET_KUDU_TEST_LINK_LIBS(itest_util cdc_client gumbo-parser gumbo-query)
 if(NOT NO_ROCKSDB)
   ADD_KUDU_TEST_LINK_LIBS(
     rocksdb)
@@ -70,6 +77,9 @@ ADD_KUDU_TEST(authz_token-itest PROCESSORS 2)
 ADD_KUDU_TEST(auto_incrementing-itest)
 ADD_KUDU_TEST(catalog_manager_tsk-itest PROCESSORS 2)
 ADD_KUDU_TEST(cdc-itest)
+ADD_KUDU_TEST(cdc_client-itest)
+ADD_KUDU_TEST(cdc_consumer-itest NUM_SHARDS 4 PROCESSORS 2)
+target_link_libraries(cdc_consumer-itest cdc_mirror)
 ADD_KUDU_TEST(varchar-itest)
 ADD_KUDU_TEST(client_failover-itest)
 ADD_KUDU_TEST(client-negotiation-failover-itest)

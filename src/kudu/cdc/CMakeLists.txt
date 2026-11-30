@@ -67,15 +67,44 @@ target_link_libraries(cdc
   wire_protocol_proto)
 
 #########################################
+# cdc_client
+# Client-side CDC library: stream management, tablet/leader discovery, and the
+# per-tablet consumer machinery. Deliberately does NOT link the server-side
+# 'cdc' library (which pulls in tablet/consensus/log); it drives the generated
+# proxies directly.
+#########################################
+
+set(CDC_CLIENT_SRCS
+  cdc_client.cc
+  cdc_consumer.cc
+)
+
+add_library(cdc_client ${CDC_CLIENT_SRCS})
+target_link_libraries(cdc_client
+  cdc_proto
+  consensus_proto
+  gflags
+  glog
+  krpc
+  kudu_common
+  kudu_common_proto
+  master_proto
+  security
+  token_proto
+  wire_protocol_proto)
+
+#########################################
 # Unit tests
 #########################################
 
 if (NOT NO_TESTS)
   SET_KUDU_TEST_LINK_LIBS(
     cdc
+    cdc_client
     cdc_proto
     kudu_test_util
     tserver_test_util)
   ADD_KUDU_TEST(cdc_util-test)
   ADD_KUDU_TEST(cdc_service-test)
+  ADD_KUDU_TEST(cdc_client-test)
 endif()

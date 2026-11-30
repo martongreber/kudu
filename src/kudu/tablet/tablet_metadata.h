@@ -431,6 +431,16 @@ class TabletMetadata : public RefCountedThreadSafe<TabletMetadata> {
   // value changed. Thread-safe.
   bool ClearCDCHistorySafeTime();
 
+  // Whether the tablet's range partition was dropped and the master keeps the
+  // tablet only for CDC streams to read the rest of its changes. Thread-safe,
+  // and takes no lock.
+  bool cdc_tablet_dropped() const;
+
+  // Marks the tablet as dropped (see cdc_tablet_dropped()). Returns true if it
+  // was not marked before, in which case the caller must flush the metadata to
+  // persist it.
+  bool SetCDCTabletDropped();
+
   // The CDC history-GC water mark (a raw Timestamp value, see
   // Tablet::cdc_history_gc_water_mark()), or 0 if no history GC is known.
   // Thread-safe.
@@ -592,6 +602,10 @@ class TabletMetadata : public RefCountedThreadSafe<TabletMetadata> {
   // is 0 when no FULL-mode history floor is set.
   int64_t cdc_min_retained_op_index_;
   uint64_t cdc_history_safe_time_micros_;
+
+  // See cdc_tablet_dropped(). Persisted in the superblock. Atomic, so that
+  // every write can check it without taking 'data_lock_'.
+  std::atomic<bool> cdc_tablet_dropped_;
 
   // CDC history-GC water mark, persisted in the superblock while known (see
   // has_cdc_history_gc_water_mark()). Monotonic. Protected by 'data_lock_'.

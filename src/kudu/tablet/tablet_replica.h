@@ -187,6 +187,18 @@ class TabletReplica : public RefCountedThreadSafe<TabletReplica>,
   Status SubmitWrite(std::unique_ptr<WriteOpState> op_state,
                      MonoTime deadline = MonoTime::Max());
 
+  // Makes the replica reject every write from now on (SubmitWrite() returns
+  // NotFound): the tablet's range partition was dropped, and the master keeps
+  // the tablet only for CDC streams to read the rest of its changes. Once this
+  // returned, every write that was not rejected is a pending op in
+  // op_tracker(). Marks the tablet metadata, and returns true if it was not
+  // marked before, in which case the caller must flush the metadata.
+  bool RejectWritesOfDroppedTablet();
+
+  // Whether the replica rejects writes because the tablet's range partition
+  // was dropped. See RejectWritesOfDroppedTablet().
+  bool rejects_writes_of_dropped_tablet() const;
+
   // Submits an op to update transaction participant state, executing it
   // asynchonously.
   Status SubmitTxnParticipantOp(std::unique_ptr<ParticipantOpState> op_state);
@@ -669,6 +681,11 @@ class TabletReplica : public RefCountedThreadSafe<TabletReplica>,
 
   // Whether the CDC retention valve is open. See GetRetentionIndexes().
   mutable std::atomic<bool> cdc_valve_open_;
+
+  // Taken shared by SubmitWrite() while it checks the tablet metadata's
+  // cdc_tablet_dropped() and registers the op, and exclusively by
+  // RejectWritesOfDroppedTablet() while it sets it.
+  mutable rw_spinlock dropped_tablet_lock_;
 
   // Counter incremented each time the CDC retention valve opens. May be null in
   // tests that run without a metric entity (guarded at the call site).

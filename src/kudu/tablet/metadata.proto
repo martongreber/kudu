@@ -241,6 +241,11 @@ message TabletSuperBlockPB {
   // interpret an op with the schema it was applied with. Bounded in size; the
   // entries for ops that are no longer in the WAL are dropped.
   repeated SchemaHistoryEntryPB schema_history = 28;
+
+  // Whether the tablet's range partition was dropped and the master keeps the
+  // tablet only for CDC streams to read the rest of its changes: the tablet
+  // rejects writes.
+  optional bool cdc_tablet_dropped = 29;
 }
 
 // A schema that a tablet had, and the ops that it applied with it: those after

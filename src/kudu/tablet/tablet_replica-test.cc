@@ -540,6 +540,33 @@ TEST_F(TabletReplicaTest, TestActiveOpPreventsLogGC) {
   ASSERT_EQ(2, segments.size());
 }
 
+// A tablet whose range partition was dropped, and which the master keeps for
+// CDC, rejects writes once it is marked, and registers no op for them.
+TEST_F(TabletReplicaTest, TestDroppedTabletRejectsWrites) {
+  ConsensusBootstrapInfo info;
+  ASSERT_OK(StartReplicaAndWaitUntilLeader(info));
+  WriteRequestPB req;
+  ASSERT_OK(GenerateSequentialInsertRequest(GetTestSchema(), &req));
+  ASSERT_OK(ExecuteWrite(tablet_replica_.get(), req));
+  // ExecuteWrite() returns once the write completed, which can be before its op
+  // left the tracker.
+  tablet_replica_->op_tracker()->WaitForAllToFinish();
+  ASSERT_EQ(0, tablet_replica_->op_tracker()->GetNumPendingForTests());
+
+  ASSERT_FALSE(tablet_replica_->rejects_writes_of_dropped_tablet());
+  ASSERT_TRUE(tablet_replica_->RejectWritesOfDroppedTablet());
+  ASSERT_FALSE(tablet_replica_->RejectWritesOfDroppedTablet());
+  ASSERT_TRUE(tablet_replica_->rejects_writes_of_dropped_tablet());
+  WriteRequestPB rejected_req;
+  ASSERT_OK(GenerateSequentialInsertRequest(GetTestSchema(), &rejected_req));
+  Status s = ExecuteWrite(tablet_replica_.get(), rejected_req);
+  ASSERT_TRUE(s.IsNotFound()) << s.ToString();
+  ASSERT_EQ(0, tablet_replica_->op_tracker()->GetNumPendingForTests());
+  uint64_t num_rows = 0;
+  ASSERT_OK(tablet_replica_->tablet()->CountLiveRows(&num_rows));
+  ASSERT_EQ(1, num_rows);
+}
+
 TEST_F(TabletReplicaTest, TestGCEmptyLog) {
   ConsensusBootstrapInfo info;
   ASSERT_OK(StartReplica(info));

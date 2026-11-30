@@ -842,9 +842,27 @@ Status TabletReplica::SubmitWrite(unique_ptr<WriteOpState> op_state,
   op_state->SetResultTracker(result_tracker_);
   unique_ptr<WriteOp> op(new WriteOp(std::move(op_state), consensus::LEADER));
   shared_ptr<OpDriver> driver;
-  RETURN_NOT_OK(NewLeaderOpDriver(std::move(op), &driver, deadline));
+  {
+    // Registering the op in the op tracker under the lock lets a reader of
+    // a dropped tablet's ops tell that no more writes come.
+    std::shared_lock l(dropped_tablet_lock_);
+    if (PREDICT_FALSE(meta_->cdc_tablet_dropped())) {
+      return Status::NotFound(Substitute(
+          "the range partition of tablet $0 was dropped", tablet_id()));
+    }
+    RETURN_NOT_OK(NewLeaderOpDriver(std::move(op), &driver, deadline));
+  }
   driver->ExecuteAsync();
   return Status::OK();
+}
+
+bool TabletReplica::RejectWritesOfDroppedTablet() {
+  std::lock_guard l(dropped_tablet_lock_);
+  return meta_->SetCDCTabletDropped();
+}
+
+bool TabletReplica::rejects_writes_of_dropped_tablet() const {
+  return meta_->cdc_tablet_dropped();
 }
 
 Status TabletReplica::SubmitTxnParticipantOp(std::unique_ptr<ParticipantOpState> op_state) {

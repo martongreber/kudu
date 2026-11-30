@@ -329,6 +329,7 @@ TabletMetadata::TabletMetadata(FsManager* fs_manager, string tablet_id,
       last_durable_mrs_id_(kNoDurableMemStore),
       cdc_min_retained_op_index_(-1),
       cdc_history_safe_time_micros_(0),
+      cdc_tablet_dropped_(false),
       cdc_history_gc_water_mark_(0),
       cdc_history_gc_water_mark_known_(true),
       cdc_barrier_seq_(0),
@@ -372,6 +373,7 @@ TabletMetadata::TabletMetadata(FsManager* fs_manager, string tablet_id)
       batch_num_rows_upper_limit_(0),
       cdc_min_retained_op_index_(-1),
       cdc_history_safe_time_micros_(0),
+      cdc_tablet_dropped_(false),
       cdc_history_gc_water_mark_(0),
       cdc_history_gc_water_mark_known_(false),
       cdc_barrier_seq_(0),
@@ -440,6 +442,7 @@ Status TabletMetadata::LoadFromSuperBlock(const TabletSuperBlockPB& superblock) 
     cdc_history_gc_water_mark_known_ = superblock.has_cdc_history_gc_water_mark();
     cdc_history_gc_water_mark_ =
         cdc_history_gc_water_mark_known_ ? superblock.cdc_history_gc_water_mark() : 0;
+    cdc_tablet_dropped_ = superblock.cdc_tablet_dropped();
     cdc_barrier_seq_ = superblock.cdc_barrier_seq();
     cdc_barrier_refresh_micros_ = superblock.cdc_barrier_refresh_time_micros();
     cdc_barrier_refresh_flushed_micros_ = cdc_barrier_refresh_micros_;
@@ -856,6 +859,9 @@ Status TabletMetadata::ToSuperBlockUnlocked(TabletSuperBlockPB* super_block,
   // omitted, so it stays unknown across a flush until the tablet seeds it.
   if (cdc_history_gc_water_mark_known_) {
     pb.set_cdc_history_gc_water_mark(cdc_history_gc_water_mark_);
+  }
+  if (cdc_tablet_dropped()) {
+    pb.set_cdc_tablet_dropped(true);
   }
   if (cdc_barrier_seq_ > 0) {
     pb.set_cdc_barrier_seq(cdc_barrier_seq_);
@@ -1339,6 +1345,14 @@ bool TabletMetadata::ClearCDCHistorySafeTime() {
   }
   cdc_history_safe_time_micros_ = 0;
   return true;
+}
+
+bool TabletMetadata::cdc_tablet_dropped() const {
+  return cdc_tablet_dropped_.load(std::memory_order_acquire);
+}
+
+bool TabletMetadata::SetCDCTabletDropped() {
+  return !cdc_tablet_dropped_.exchange(true, std::memory_order_acq_rel);
 }
 
 uint64_t TabletMetadata::cdc_history_gc_water_mark() const {

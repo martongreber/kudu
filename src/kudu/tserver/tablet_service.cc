@@ -1750,10 +1750,15 @@ void TabletServiceImpl::Write(const WriteRequestPB* req,
     VLOG(2) << Substitute("submitting txn write op: $0", s.ToString());
   }
 
-  // Check that we could submit the write
+  // Check that we could submit the write. A tablet whose range partition was
+  // dropped is kept only for CDC: a client that still routes writes to it
+  // must look the partition up again.
   if (PREDICT_FALSE(!s.ok())) {
     return SetupErrorAndRespond(
-        resp->mutable_error(), s, TabletServerErrorPB::UNKNOWN_ERROR, context);
+        resp->mutable_error(), s,
+        replica->rejects_writes_of_dropped_tablet() ? TabletServerErrorPB::TABLET_NOT_FOUND
+                                                    : TabletServerErrorPB::UNKNOWN_ERROR,
+        context);
   }
 }
 

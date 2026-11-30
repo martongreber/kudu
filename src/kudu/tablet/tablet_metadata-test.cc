@@ -390,6 +390,22 @@ TEST_F(TestTabletMetadata, TestCDCHistoryGcWaterMarkUnknownUntilSeeded) {
   }
 }
 
+// The mark of a dropped tablet kept for CDC survives a restart, so that the
+// replica keeps rejecting writes.
+TEST_F(TestTabletMetadata, TestCDCTabletDroppedRoundTrip) {
+  TabletMetadata* meta = harness_->tablet()->metadata();
+  ASSERT_FALSE(meta->cdc_tablet_dropped());
+  ASSERT_TRUE(meta->SetCDCTabletDropped());
+  ASSERT_FALSE(meta->SetCDCTabletDropped());
+  ASSERT_TRUE(meta->cdc_tablet_dropped());
+  ASSERT_OK(meta->Flush());
+  scoped_refptr<TabletMetadata> reloaded;
+  ASSERT_OK(TabletMetadata::Load(harness_->fs_manager(),
+                                 harness_->tablet()->tablet_id(),
+                                 &reloaded));
+  ASSERT_TRUE(reloaded->cdc_tablet_dropped());
+}
+
 // The schemas that an ALTER replaced are kept for the ops applied with them,
 // across a restart, until the ops are no longer in the WAL.
 TEST_F(TestTabletMetadata, TestSchemaHistory) {

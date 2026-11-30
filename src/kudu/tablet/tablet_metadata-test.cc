@@ -237,6 +237,60 @@ TEST_F(TestTabletMetadata, TestOnDiskSize) {
   ASSERT_GE(final_size, superblock_pb.ByteSizeLong());
 }
 
+// The schemas that an ALTER replaced are kept for the ops applied with them,
+// across a restart, until the ops are no longer in the WAL.
+TEST_F(TestTabletMetadata, TestSchemaHistory) {
+  TabletMetadata* meta = harness_->tablet()->metadata();
+  const SchemaPtr v0 = meta->schema();
+  ASSERT_EQ(0, meta->schema_version());
+  SchemaBuilder builder(*v0);
+  ASSERT_OK(builder.AddNullableColumn("c1", INT32));
+  const SchemaPtr v1 = std::make_shared<Schema>(builder.Build());
+  ASSERT_OK(builder.AddNullableColumn("c2", INT32));
+  const SchemaPtr v3 = std::make_shared<Schema>(builder.Build());
+  // ALTERs at op indexes 10 (to version 1) and 20 (to version 3).
+  meta->SetSchemaFromAlter(v1, 1, 10);
+  meta->SetSchemaFromAlter(v3, 3, 20);
+
+  const auto check = [](const TabletMetadata& m, int64_t op_index, bool known,
+                        uint32_t expected_version, const Schema* expected_schema) {
+    SCOPED_TRACE(op_index);
+    SchemaPtr schema;
+    uint32_t version;
+    ASSERT_EQ(known, m.GetSchemaForOpIndex(op_index, &schema, &version));
+    if (known) {
+      EXPECT_EQ(expected_version, version);
+      EXPECT_EQ(*expected_schema, *schema);
+    }
+  };
+  const auto verify = [&](const TabletMetadata& m) {
+    NO_FATALS(check(m, 1, true, 0, v0.get()));
+    NO_FATALS(check(m, 10, true, 0, v0.get()));
+    NO_FATALS(check(m, 11, true, 1, v1.get()));
+    NO_FATALS(check(m, 20, true, 1, v1.get()));
+    NO_FATALS(check(m, 21, true, 3, v3.get()));
+    ASSERT_NE(nullptr, m.GetSchemaForVersion(0));
+    EXPECT_EQ(*v1, *m.GetSchemaForVersion(1));
+    EXPECT_EQ(*v3, *m.GetSchemaForVersion(3));
+    EXPECT_EQ(nullptr, m.GetSchemaForVersion(2));
+  };
+  NO_FATALS(verify(*meta));
+  ASSERT_OK(meta->Flush());
+  {
+    scoped_refptr<TabletMetadata> reloaded;
+    ASSERT_OK(TabletMetadata::Load(harness_->fs_manager(),
+                                   harness_->tablet()->tablet_id(), &reloaded));
+    NO_FATALS(verify(*reloaded.get()));
+  }
+
+  // Once the WAL starts after op 10, the schema of version 0 is not needed.
+  meta->TrimSchemaHistory(11);
+  NO_FATALS(check(*meta, 10, false, 0, nullptr));
+  NO_FATALS(check(*meta, 11, true, 1, v1.get()));
+  EXPECT_EQ(nullptr, meta->GetSchemaForVersion(0));
+  EXPECT_NE(nullptr, meta->GetSchemaForVersion(1));
+}
+
 TEST_F(TestTabletMetadata, BenchmarkCollectBlockIds) {
   auto tablet_meta = harness_->tablet()->metadata();
   RowSetMetadataVector rs_metas;

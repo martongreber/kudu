@@ -142,6 +142,13 @@ message AlterSchemaRequestPB {
   required uint32 schema_version = 3;
   optional string new_table_name = 4;
   optional TableExtraConfigPB new_extra_config = 6;
+
+  // The schema version of the tablet right before this alter, set by the
+  // leader replica in the op's REPLICATE when it prepares the op. The master
+  // sends only the table's latest version, so a tablet can go from version N to
+  // N + 2 in one alter; this records N for readers of the WAL (such as CDC).
+  // Not set by the master, nor in REPLICATEs written by older servers.
+  optional uint32 prior_schema_version = 7;
 }
 
 message AlterSchemaResponsePB {

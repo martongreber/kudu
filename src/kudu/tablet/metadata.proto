@@ -197,6 +197,26 @@ message TabletSuperBlockPB {
   // cells, and applied via std::min against the normal batch size and merge
   // buffer size. When unset, scans use the defaults.
   optional int64 batch_num_rows_upper_limit = 21;
+
+  // The index of the ALTER_SCHEMA op that established 'schema'. Absent or 0 if
+  // 'schema' is the tablet's initial schema, or if it is not known.
+  optional int64 schema_op_index = 27;
+
+  // The schemas that the tablet had before 'schema', in ascending version
+  // order, for the ops still in the WAL. Lets readers of the WAL (such as CDC)
+  // interpret an op with the schema it was applied with. Bounded in size; the
+  // entries for ops that are no longer in the WAL are dropped.
+  repeated SchemaHistoryEntryPB schema_history = 28;
+}
+
+// A schema that a tablet had, and the ops that it applied with it: those after
+// the op at 'start_op_index' and up to the op at 'end_op_index', which is the
+// ALTER_SCHEMA op that replaced it.
+message SchemaHistoryEntryPB {
+  optional uint32 schema_version = 1;
+  optional SchemaPB schema = 2;
+  optional int64 start_op_index = 3;
+  optional int64 end_op_index = 4;
 }
 
 // Tablet states represent stages of a TabletReplica's object lifecycle and are

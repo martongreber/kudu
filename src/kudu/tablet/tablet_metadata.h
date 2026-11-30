@@ -152,6 +152,27 @@ class TabletMetadata : public RefCountedThreadSafe<TabletMetadata> {
 
   void SetSchema(const SchemaPtr& schema, uint32_t version);
 
+  // Sets the schema to 'schema' at 'version', established by the ALTER_SCHEMA
+  // op at index 'op_index'. The replaced schema is kept in the schema history
+  // for the ops that were applied with it (see GetSchemaForOpIndex()), until
+  // TrimSchemaHistory() drops it or the history is full. Does NOT flush.
+  void SetSchemaFromAlter(const SchemaPtr& schema, uint32_t version, int64_t op_index);
+
+  // Drops the schema history entries that only ops below 'min_op_index' were
+  // applied with. Does NOT flush.
+  void TrimSchemaHistory(int64_t min_op_index);
+
+  // Sets 'schema' and 'version' to the schema the tablet applied (or will
+  // apply) the op at index 'op_index' with, assuming that every ALTER_SCHEMA op
+  // below 'op_index' has been applied. Returns false if that schema is not
+  // known: it was dropped from the schema history, or was replaced while the
+  // history was not kept (before an upgrade).
+  bool GetSchemaForOpIndex(int64_t op_index, SchemaPtr* schema, uint32_t* version) const;
+
+  // Returns the current schema if its version is 'version', else the schema
+  // with that version in the schema history, or nullptr if there is none.
+  SchemaPtr GetSchemaForVersion(uint32_t version) const;
+
   void SetTableName(const std::string& table_name);
 
   void SetExtraConfig(TableExtraConfigPB extra_config);
@@ -178,6 +199,13 @@ class TabletMetadata : public RefCountedThreadSafe<TabletMetadata> {
   const SchemaPtr schema() const {
     std::lock_guard l(data_lock_);
     return schema_;
+  }
+
+  // Sets 'schema' and 'version' to the current schema and its version.
+  void GetSchemaAndVersion(SchemaPtr* schema, uint32_t* version) const {
+    std::lock_guard l(data_lock_);
+    *schema = schema_;
+    *version = schema_version_;
   }
 
   // Returns the partition schema of the tablet's table.
@@ -480,6 +508,18 @@ class TabletMetadata : public RefCountedThreadSafe<TabletMetadata> {
   // The current schema version.
   SchemaPtr schema_;
   uint32_t schema_version_;
+  // The index of the ALTER_SCHEMA op that established 'schema_', or 0.
+  int64_t schema_op_index_;
+
+  // A schema the tablet had before 'schema_', see SchemaHistoryEntryPB.
+  struct SchemaHistoryEntry {
+    uint32_t version;
+    SchemaPtr schema;
+    int64_t start_op_index;
+    int64_t end_op_index;
+  };
+  // In ascending version order. Protected by 'data_lock_'.
+  std::vector<SchemaHistoryEntry> schema_history_;
   std::string table_name_;
   PartitionSchema partition_schema_;
 

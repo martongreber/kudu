@@ -18,7 +18,9 @@
 #include "kudu/tablet/tablet_metadata.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <ostream>
@@ -327,6 +329,7 @@ TabletMetadata::TabletMetadata(FsManager* fs_manager, string tablet_id,
       last_durable_mrs_id_(kNoDurableMemStore),
       schema_(std::make_shared<Schema>(schema)),
       schema_version_(0),
+      schema_op_index_(0),
       table_name_(std::move(table_name)),
       partition_schema_(std::move(partition_schema)),
       tablet_data_state_(tablet_data_state),
@@ -358,6 +361,7 @@ TabletMetadata::TabletMetadata(FsManager* fs_manager, string tablet_id)
       batch_sizing_(TableExtraConfigPB::UNKNOWN_BATCH_SIZING),
       override_cell_limit_bytes_(0),
       batch_num_rows_upper_limit_(0),
+      schema_op_index_(0),
       num_flush_pins_(0),
       needs_flush_(false),
       flush_count_for_tests_(0),
@@ -415,6 +419,15 @@ Status TabletMetadata::LoadFromSuperBlock(const TabletSuperBlockPB& superblock) 
     {
       SchemaPtr old_schema;
       SwapSchemaUnlocked(schema, schema_version, &old_schema);
+    }
+    schema_op_index_ = superblock.schema_op_index();
+    schema_history_.clear();
+    for (const auto& entry_pb : superblock.schema_history()) {
+      SchemaPtr entry_schema = std::make_shared<Schema>();
+      RETURN_NOT_OK_PREPEND(SchemaFromPB(entry_pb.schema(), entry_schema.get()),
+                            "Failed to parse a schema history entry from superblock");
+      schema_history_.push_back({ entry_pb.schema_version(), std::move(entry_schema),
+                                  entry_pb.start_op_index(), entry_pb.end_op_index() });
     }
 
     if (!superblock.has_partition()) {
@@ -794,6 +807,16 @@ Status TabletMetadata::ToSuperBlockUnlocked(TabletSuperBlockPB* super_block,
   partition_.ToPB(pb.mutable_partition());
   pb.set_last_durable_mrs_id(last_durable_mrs_id_);
   pb.set_schema_version(schema_version_);
+  if (schema_op_index_ > 0) {
+    pb.set_schema_op_index(schema_op_index_);
+  }
+  for (const auto& entry : schema_history_) {
+    SchemaHistoryEntryPB* entry_pb = pb.add_schema_history();
+    entry_pb->set_schema_version(entry.version);
+    RETURN_NOT_OK(SchemaToPB(*entry.schema, entry_pb->mutable_schema()));
+    entry_pb->set_start_op_index(entry.start_op_index);
+    entry_pb->set_end_op_index(entry.end_op_index);
+  }
   RETURN_NOT_OK(partition_schema_.ToPB(*schema_, pb.mutable_partition_schema()));
   pb.set_table_name(table_name_);
 
@@ -1001,6 +1024,81 @@ void TabletMetadata::SetSchema(const SchemaPtr& schema, uint32_t version) {
     std::lock_guard l(data_lock_);
     SwapSchemaUnlocked(schema, version, &old_schema);
   }
+}
+
+void TabletMetadata::SetSchemaFromAlter(const SchemaPtr& schema,
+                                        uint32_t version,
+                                        int64_t op_index) {
+  // Bounds the size of the superblock for a tablet altered many times while
+  // its old ops are in the WAL.
+  constexpr size_t kMaxSchemaHistoryEntries = 32;
+  SchemaPtr old_schema;
+  {
+    std::lock_guard l(data_lock_);
+    // Bootstrap replays the ALTER_SCHEMA ops in the WAL after rewinding the
+    // schema, but not 'schema_op_index_': the history entries of the replayed
+    // ops are kept from before (if any), and an entry is added only when its op
+    // range is known.
+    const bool known = schema_op_index_ < op_index && schema_version_ < version &&
+        std::none_of(schema_history_.begin(), schema_history_.end(),
+                     [&](const SchemaHistoryEntry& e) { return e.version == schema_version_; });
+    if (known) {
+      auto pos = std::upper_bound(
+          schema_history_.begin(), schema_history_.end(), schema_version_,
+          [](uint32_t v, const SchemaHistoryEntry& e) { return v < e.version; });
+      schema_history_.insert(pos, { schema_version_, schema_, schema_op_index_, op_index });
+      if (schema_history_.size() > kMaxSchemaHistoryEntries) {
+        schema_history_.erase(schema_history_.begin());
+      }
+    }
+    schema_op_index_ = op_index;
+    SwapSchemaUnlocked(schema, version, &old_schema);
+  }
+}
+
+void TabletMetadata::TrimSchemaHistory(int64_t min_op_index) {
+  vector<SchemaHistoryEntry> dropped;
+  {
+    std::lock_guard l(data_lock_);
+    auto keep = std::find_if(
+        schema_history_.begin(), schema_history_.end(),
+        [&](const SchemaHistoryEntry& e) { return e.end_op_index >= min_op_index; });
+    dropped.assign(std::make_move_iterator(schema_history_.begin()),
+                   std::make_move_iterator(keep));
+    schema_history_.erase(schema_history_.begin(), keep);
+  }
+}
+
+bool TabletMetadata::GetSchemaForOpIndex(int64_t op_index,
+                                         SchemaPtr* schema,
+                                         uint32_t* version) const {
+  std::lock_guard l(data_lock_);
+  if (op_index > schema_op_index_) {
+    *schema = schema_;
+    *version = schema_version_;
+    return true;
+  }
+  for (const auto& e : schema_history_) {
+    if (e.start_op_index < op_index && op_index <= e.end_op_index) {
+      *schema = e.schema;
+      *version = e.version;
+      return true;
+    }
+  }
+  return false;
+}
+
+SchemaPtr TabletMetadata::GetSchemaForVersion(uint32_t version) const {
+  std::lock_guard l(data_lock_);
+  if (version == schema_version_) {
+    return schema_;
+  }
+  for (const auto& e : schema_history_) {
+    if (e.version == version) {
+      return e.schema;
+    }
+  }
+  return nullptr;
 }
 
 void TabletMetadata::SwapSchemaUnlocked(SchemaPtr schema, uint32_t version,

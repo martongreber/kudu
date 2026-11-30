@@ -1874,7 +1874,8 @@ Status Tablet::AlterSchema(AlterSchemaOpState* op_state) {
                         << " to " << op_state->schema()->ToString()
                         << " version " << op_state->schema_version();
   DCHECK(schema_lock_.is_locked());
-  metadata_->SetSchema(op_state->schema(), op_state->schema_version());
+  metadata_->SetSchemaFromAlter(op_state->schema(), op_state->schema_version(),
+                                op_state->op_id().index());
   if (op_state->has_new_table_name()) {
     metadata_->SetTableName(op_state->new_table_name());
     if (metric_entity_) {

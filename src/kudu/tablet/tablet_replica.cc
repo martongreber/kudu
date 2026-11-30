@@ -40,6 +40,7 @@
 #include "kudu/consensus/consensus_peers.h"
 #include "kudu/consensus/log.h"
 #include "kudu/consensus/log_anchor_registry.h"
+#include "kudu/consensus/log_reader.h"  // IWYU pragma: keep
 #include "kudu/consensus/metadata.pb.h"
 #include "kudu/consensus/opid.pb.h"
 #include "kudu/consensus/quorum_util.h"
@@ -664,6 +665,12 @@ void TabletReplica::RunLogGC() {
   const auto s = log_->GC(GetRetentionIndexes(), &num_gced);
   if (PREDICT_FALSE(!s.ok())) {
     LOG(ERROR) << LogPrefix() << "unexpected error while running log GC: " << s.ToString();
+  } else if (num_gced > 0) {
+    // The schemas of the ops that are no longer in the WAL are not needed.
+    const int64_t min_index = log_->reader()->GetMinReplicateIndex();
+    if (min_index > 0) {
+      meta_->TrimSchemaHistory(min_index);
+    }
   }
 }
 

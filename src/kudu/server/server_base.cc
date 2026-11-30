@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno> // IWYU pragma: keep
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -1196,6 +1197,11 @@ Status ServerBase::DumpServerInfo(const string& path,
 
 Status ServerBase::RegisterService(unique_ptr<rpc::ServiceIf> rpc_impl) {
   return rpc_server_->RegisterService(std::move(rpc_impl));
+}
+
+Status ServerBase::RegisterService(unique_ptr<rpc::ServiceIf> rpc_impl,
+                                   size_t service_queue_length) {
+  return rpc_server_->RegisterService(std::move(rpc_impl), service_queue_length);
 }
 
 Status ServerBase::StartMetricsLogging() {

@@ -86,6 +86,12 @@ class ServicePool : public RpcService {
     return rpcs_queue_overflow_.get();
   }
 
+  // The maximum length of this pool's incoming-RPC queue, i.e. the
+  // 'service_queue_length' the pool was constructed with.
+  size_t QueueLengthForTests() const {
+    return service_queue_.max_size();
+  }
+
   const std::string& service_name() const;
 
  private:

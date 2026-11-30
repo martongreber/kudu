@@ -27,7 +27,6 @@
 #include <glog/logging.h>
 
 #include "kudu/gutil/macros.h"
-#include "kudu/gutil/port.h"
 #include "kudu/util/net/net_util.h"
 #include "kudu/util/net/sockaddr.h"
 #include "kudu/util/status.h"
@@ -81,7 +80,16 @@ class RpcServer {
 
   // Services need to be registered after Init'ing, but before Start'ing.
   // The service's ownership will be given to a ServicePool.
+  //
+  // Each service gets its own ServicePool, with its own incoming-RPC queue and
+  // its own --rpc_num_service_threads worker threads. The single-argument form
+  // sizes the queue with the default --rpc_service_queue_length; the
+  // two-argument form uses the given 'service_queue_length' instead, which
+  // must be greater than 0. The queue length is fixed for the lifetime of the
+  // ServicePool.
   Status RegisterService(std::unique_ptr<rpc::ServiceIf> service);
+  Status RegisterService(std::unique_ptr<rpc::ServiceIf> service,
+                         size_t service_queue_length);
   Status Bind();
   Status Start();
   void Shutdown();

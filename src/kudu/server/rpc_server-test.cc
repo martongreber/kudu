@@ -17,24 +17,35 @@
 
 #include "kudu/server/rpc_server.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <ostream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <gflags/gflags_declare.h>
+#include <glog/logging.h>
 #include <gtest/gtest.h>
 
 #include "kudu/gutil/ref_counted.h"
 #include "kudu/gutil/strings/substitute.h"
 #include "kudu/rpc/messenger.h"
+#include "kudu/rpc/service_if.h"
+#include "kudu/rpc/service_pool.h"
 #include "kudu/util/metrics.h"
 #include "kudu/util/net/net_util.h"
 #include "kudu/util/net/sockaddr.h"
 #include "kudu/util/status.h"
 #include "kudu/util/test_macros.h"
 #include "kudu/util/test_util.h"
+
+namespace kudu {
+namespace rpc {
+class InboundCall;
+}  // namespace rpc
+}  // namespace kudu
 
 using std::shared_ptr;
 using std::string;
@@ -43,6 +54,7 @@ using std::vector;
 using strings::Substitute;
 
 DECLARE_bool(rpc_server_allow_ephemeral_ports);
+DECLARE_int32(rpc_service_queue_length);
 
 namespace kudu {
 
@@ -304,6 +316,75 @@ TEST_F(ProxiedRpcAddressesWildcardPortTest, Basic) {
 
   // The advertised endpoints and proxied endpoints are different.
   ASSERT_NE(advertised_addrs[0].port(), proxied_addrs[0].port());
+}
+
+// A service that is only registered, never called.
+class NoopService : public rpc::ServiceIf {
+ public:
+  explicit NoopService(string name)
+      : name_(std::move(name)) {
+  }
+
+  void Handle(rpc::InboundCall* /*call*/) override {
+    LOG(FATAL) << "unexpected call to " << name_;
+  }
+
+  const string& service_name() const override {
+    return name_;
+  }
+
+ private:
+  const string name_;
+};
+
+class RpcServerServiceQueueTest : public KuduTest {
+ public:
+  void SetUp() override {
+    KuduTest::SetUp();
+    FLAGS_rpc_server_allow_ephemeral_ports = true;
+    RpcServerOptions opts;
+    opts.rpc_bind_addresses = "127.0.0.1";
+    server_.reset(new RpcServer(std::move(opts)));
+    metric_registry_.reset(new MetricRegistry);
+    scoped_refptr<MetricEntity> metric_entity =
+        METRIC_ENTITY_server.Instantiate(metric_registry_.get(), "test");
+    rpc::MessengerBuilder builder("test");
+    shared_ptr<rpc::Messenger> messenger;
+    builder.set_metric_entity(metric_entity);
+    ASSERT_OK(builder.Build(&messenger));
+    ASSERT_OK(server_->Init(messenger));
+  }
+
+  void TearDown() override {
+    server_->Shutdown();
+    KuduTest::TearDown();
+  }
+
+ protected:
+  unique_ptr<MetricRegistry> metric_registry_;
+  unique_ptr<RpcServer> server_;
+};
+
+// A service registered with an explicit queue length gets a queue of that
+// length, while the other services keep the default --rpc_service_queue_length.
+TEST_F(RpcServerServiceQueueTest, PerServiceQueueLength) {
+  constexpr size_t kCustomQueueLength = 4242;
+  ASSERT_NE(kCustomQueueLength, FLAGS_rpc_service_queue_length);
+
+  ASSERT_OK(server_->RegisterService(
+      std::make_unique<NoopService>("test.DefaultQueueService")));
+  ASSERT_OK(server_->RegisterService(
+      std::make_unique<NoopService>("test.CustomQueueService"),
+      kCustomQueueLength));
+
+  const auto* default_pool = server_->service_pool("test.DefaultQueueService");
+  ASSERT_NE(nullptr, default_pool);
+  ASSERT_EQ(FLAGS_rpc_service_queue_length,
+            default_pool->QueueLengthForTests());
+
+  const auto* custom_pool = server_->service_pool("test.CustomQueueService");
+  ASSERT_NE(nullptr, custom_pool);
+  ASSERT_EQ(kCustomQueueLength, custom_pool->QueueLengthForTests());
 }
 
 } // namespace kudu

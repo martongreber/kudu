@@ -16,6 +16,7 @@
 // under the License.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -164,7 +165,13 @@ class ServerBase {
 
   // Registers a new RPC service. Once Start() is called, the server will
   // process and dispatch incoming RPCs belonging to this service.
+  //
+  // The single-argument form sizes the service's incoming-RPC queue with the
+  // default --rpc_service_queue_length; the two-argument form uses the given
+  // 'service_queue_length' instead. See RpcServer::RegisterService().
   Status RegisterService(std::unique_ptr<rpc::ServiceIf> rpc_impl);
+  Status RegisterService(std::unique_ptr<rpc::ServiceIf> rpc_impl,
+                         size_t service_queue_length);
 
   // Unregisters all RPC services. After this function returns, any subsequent
   // incoming RPCs will be rejected.

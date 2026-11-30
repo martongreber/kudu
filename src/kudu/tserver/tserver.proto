@@ -562,4 +562,7 @@ enum TabletServerFeatures {
   // controlling whether rows whose entire lifecycle is contained inside
   // the diff scan's timestamp range are returned.
   DIFF_SCAN_ROW_VISIBILITY = 8;
+  // Whether the server supports CDC (the CDC service and the CDC retention
+  // barrier updates from the master).
+  CDC = 9;
 }

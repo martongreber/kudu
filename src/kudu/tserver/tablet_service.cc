@@ -1420,6 +1420,18 @@ void TabletServiceAdminImpl::ParticipateInTransaction(const ParticipantRequestPB
   }
 }
 
+void TabletServiceAdminImpl::UpdateCDCRetentionBarrier(
+    const UpdateCDCRetentionBarrierRequestPB* req,
+    UpdateCDCRetentionBarrierResponsePB* resp,
+    rpc::RpcContext* context) {
+  if (!CheckUuidMatchOrRespond(server_->tablet_manager(), "UpdateCDCRetentionBarrier",
+                               req, resp, context)) {
+    return;
+  }
+  SetupErrorAndRespond(resp->mutable_error(), Status::NotSupported("CDC is not supported"),
+                       TabletServerErrorPB::UNKNOWN_ERROR, context);
+}
+
 bool TabletServiceAdminImpl::SupportsFeature(uint32_t feature) const {
   // TODO(awong): once transactions are useable, add a feature flag.
   switch (feature) {

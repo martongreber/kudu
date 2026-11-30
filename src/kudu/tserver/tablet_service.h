@@ -52,8 +52,6 @@ class ChangeConfigRequestPB;
 class ChangeConfigResponsePB;
 class ConsensusRequestPB;
 class ConsensusResponsePB;
-class MultiRaftConsensusRequestPB;
-class MultiRaftConsensusResponsePB;
 class GetConsensusStateRequestPB;
 class GetConsensusStateResponsePB;
 class GetLastOpIdRequestPB;
@@ -62,6 +60,8 @@ class GetNodeInstanceRequestPB;
 class GetNodeInstanceResponsePB;
 class LeaderStepDownRequestPB;
 class LeaderStepDownResponsePB;
+class MultiRaftConsensusRequestPB;
+class MultiRaftConsensusResponsePB;
 class RunLeaderElectionRequestPB;
 class RunLeaderElectionResponsePB;
 class StartTabletCopyRequestPB;
@@ -101,6 +101,8 @@ class QuiesceTabletServerResponsePB;
 class ScanResultCollector;
 class TabletReplicaLookupIf;
 class TabletServer;
+class UpdateCDCRetentionBarrierRequestPB;
+class UpdateCDCRetentionBarrierResponsePB;
 
 class TabletServiceImpl : public TabletServerServiceIf {
  public:
@@ -236,6 +238,10 @@ class TabletServiceAdminImpl : public TabletServerAdminServiceIf {
   void ParticipateInTransaction(const ParticipantRequestPB* req,
                                 ParticipantResponsePB* resp,
                                 rpc::RpcContext* context) override;
+
+  void UpdateCDCRetentionBarrier(const UpdateCDCRetentionBarrierRequestPB* req,
+                                 UpdateCDCRetentionBarrierResponsePB* resp,
+                                 rpc::RpcContext* context) override;
 
   bool SupportsFeature(uint32_t feature) const override;
 

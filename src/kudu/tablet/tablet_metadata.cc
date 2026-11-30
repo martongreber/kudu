@@ -987,6 +987,11 @@ unordered_map<int64_t, scoped_refptr<TxnMetadata>> TabletMetadata::GetTxnMetadat
   return txn_metadata_by_txn_id_;
 }
 
+scoped_refptr<TxnMetadata> TabletMetadata::FindTxnMetadata(int64_t txn_id) const {
+  std::lock_guard l(data_lock_);
+  return FindPtrOrNull(txn_metadata_by_txn_id_, txn_id);
+}
+
 bool TabletMetadata::GetTxnMetadataPB(int64_t txn_id, TxnMetadataPB* pb) const {
   std::lock_guard l(data_lock_);
   auto txn_meta = FindPtrOrNull(txn_metadata_by_txn_id_, txn_id);

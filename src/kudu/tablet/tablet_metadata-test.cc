@@ -341,6 +341,21 @@ TEST_F(TestTabletMetadata, GetMaxLiveBlockId) {
   ASSERT_EQ(*expected_max_block_id, max_block_id);
 }
 
+// FindTxnMetadata() looks up a single transaction: it returns the same
+// metadata object as the full map, and nullptr for an unknown transaction.
+TEST_F(TestTabletMetadata, TestFindTxnMetadata) {
+  scoped_refptr<LogAnchorRegistry> registry(new LogAnchorRegistry);
+  TabletMetadata* meta = harness_->tablet()->metadata();
+  constexpr int64_t kTxnId = 7;
+  ASSERT_EQ(nullptr, meta->FindTxnMetadata(kTxnId));
+  meta->AddTxnMetadata(kTxnId, unique_ptr<MinLogIndexAnchorer>(
+      new MinLogIndexAnchorer(registry.get(), "txn")));
+  const scoped_refptr<TxnMetadata> txn_meta = meta->FindTxnMetadata(kTxnId);
+  ASSERT_NE(nullptr, txn_meta);
+  ASSERT_EQ(FindOrDie(meta->GetTxnMetadata(), kTxnId).get(), txn_meta.get());
+  ASSERT_EQ(nullptr, meta->FindTxnMetadata(kTxnId + 1));
+}
+
 TEST_F(TestTabletMetadata, TestTxnMetadata) {
   constexpr const char* kOwner = "txn";
   const Timestamp kDummyTimestamp = Timestamp(1337);

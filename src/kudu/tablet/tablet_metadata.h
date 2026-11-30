@@ -341,6 +341,10 @@ class TabletMetadata : public RefCountedThreadSafe<TabletMetadata> {
   // the transaction doesn't exist and true otherwise.
   bool GetTxnMetadataPB(int64_t txn_id, TxnMetadataPB* pb) const;
 
+  // Returns the metadata of the given transaction, or nullptr if there is none.
+  // Unlike GetTxnMetadata(), does not copy the map of all the transactions.
+  scoped_refptr<TxnMetadata> FindTxnMetadata(int64_t txn_id) const;
+
   // Returns the transaction IDs that were persisted as being in-flight,
   // terminal (committed or aborted), and having un-flushed MRSs.
   void GetTxnIds(std::unordered_set<int64_t>* in_flight_txn_ids,

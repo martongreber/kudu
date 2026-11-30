@@ -1395,9 +1395,45 @@ Status Tablet::BeginTransaction(Txn* txn,
   RETURN_NOT_OK(anchor->AnchorIfMinimum(op_id.index()));
   metadata_->AddTxnMetadata(txn->txn_id(), std::move(anchor));
   const auto& txn_id = txn->txn_id();
-  CreateTxnRowSets(txn_id, FindOrDie(metadata_->GetTxnMetadata(), txn_id));
+  const scoped_refptr<TxnMetadata> txn_meta = metadata_->FindTxnMetadata(txn_id);
+  CHECK(txn_meta) << "no metadata for transaction " << txn_id;
+  txn_meta->set_begin_op_index(op_id.index());
+  CreateTxnRowSets(txn_id, txn_meta);
   txn->BeginTransaction();
   return Status::OK();
+}
+
+std::optional<int64_t> Tablet::MinBeginOpIndexOfTxnsNotCommittedIn(
+    const MvccSnapshot& snap) const {
+  std::optional<int64_t> min_index;
+  for (const auto& e : metadata_->GetTxnMetadata()) {
+    const TxnMetadata& txn_meta = *e.second.get();
+    if (txn_meta.aborted() || snap.IsCommitted(txn_meta)) {
+      continue;
+    }
+    const int64_t index = txn_meta.begin_op_index().value_or(0);
+    min_index = min_index ? std::min(*min_index, index) : index;
+  }
+  return min_index;
+}
+
+std::optional<int64_t> Tablet::MinBeginOpIndexOfTxnsNotCommittedAt(int64_t op_index) const {
+  std::optional<int64_t> min_index;
+  for (const auto& e : metadata_->GetTxnMetadata()) {
+    const TxnMetadata& txn_meta = *e.second.get();
+    if (txn_meta.aborted()) {
+      continue;
+    }
+    if (txn_meta.commit_timestamp()) {
+      const std::optional<int64_t> commit_index = txn_meta.commit_op_index();
+      if (!commit_index || *commit_index <= op_index) {
+        continue;
+      }
+    }
+    const int64_t index = txn_meta.begin_op_index().value_or(0);
+    min_index = min_index ? std::min(*min_index, index) : index;
+  }
+  return min_index;
 }
 
 Status Tablet::BeginCommit(Txn* txn, Timestamp mvcc_op_ts, const OpId& op_id) {
@@ -1415,6 +1451,12 @@ Status Tablet::CommitTransaction(Txn* txn, Timestamp commit_ts, const OpId& op_i
   RETURN_NOT_OK(anchor->AnchorIfMinimum(op_id.index()));
 
   const auto& txn_id = txn->txn_id();
+  // Set before the commit timestamp, so that whoever sees the transaction
+  // committed also sees where. A single lookup: the map of all the tablet's
+  // transactions is not copied on every commit.
+  const scoped_refptr<TxnMetadata> txn_meta = metadata_->FindTxnMetadata(txn_id);
+  CHECK(txn_meta) << "no metadata for transaction " << txn_id;
+  txn_meta->set_commit_op_index(op_id.index());
   metadata_->AddCommitTimestamp(txn_id, commit_ts, std::move(anchor));
   CommitTxnRowSets(txn_id);
   return txn->FinalizeCommit(commit_ts.value());

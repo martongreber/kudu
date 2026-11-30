@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <ostream>
 #include <shared_mutex> // IWYU pragma: keep
 #include <string>
@@ -237,6 +238,25 @@ class Tablet {
   // Upon calling this, 'op_id' will be anchored until the metadata is flushed,
   // using 'txn' as the anchor owner.
   Status CommitTransaction(Txn* txn, Timestamp commit_ts, const consensus::OpId& op_id);
+
+  // Returns the lowest BEGIN_TXN op index of the transactions that are not
+  // aborted and whose rows 'snap' does not see, or std::nullopt if there are
+  // none. A change stream that reads the tablet as of 'snap' must stream such a
+  // transaction from its BEGIN_TXN op on, since it commits after 'snap'. A
+  // transaction whose BEGIN_TXN op this replica did not apply since it was
+  // opened counts as having begun at op index 0. 'snap' must be a snapshot at
+  // a timestamp for which all ops have been applied.
+  std::optional<int64_t> MinBeginOpIndexOfTxnsNotCommittedIn(const MvccSnapshot& snap) const;
+
+  // Returns the lowest BEGIN_TXN op index of the transactions that are not
+  // aborted and whose FINALIZE_COMMIT op is not at or below 'op_index': they
+  // have not committed yet, or committed with a higher op. A change stream
+  // that starts after 'op_index' must stream such a transaction from its
+  // BEGIN_TXN op on. A transaction that committed before this replica was
+  // opened counts as committed at or below 'op_index', and one whose BEGIN_TXN
+  // op this replica did not apply since it was opened as having begun at op
+  // index 0. Every op at or below 'op_index' must have been applied.
+  std::optional<int64_t> MinBeginOpIndexOfTxnsNotCommittedAt(int64_t op_index) const;
 
   // Merges the uncommitted transaction rowsets associated with the given
   // 'txn_id' with the committed rowsets.
